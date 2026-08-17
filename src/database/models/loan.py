@@ -1,0 +1,33 @@
+from typing import TYPE_CHECKING
+from datetime import datetime
+from sqlalchemy import ForeignKey, text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from src.database.base import Base
+
+if TYPE_CHECKING:
+    from src.database.models.member import Members
+    from src.database.models.book import Books
+
+
+class Loans(Base):
+    __tablename__ = "loans"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="RESTRICT"),
+        nullable=False, index=True
+    )
+    loan_at: Mapped[datetime] = mapped_column(
+        server_default=text("TIMEZONE('utc', now())"),
+        nullable=False
+        )
+    return_at: Mapped[datetime | None]
+
+    book: Mapped["Books"] = relationship(back_populates="loans")
+    member: Mapped["Members"] = relationship(back_populates="loans")
