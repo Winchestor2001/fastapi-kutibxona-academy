@@ -1,3 +1,5 @@
+"""Ijara (kitob berish/qaytarish) modeli."""
+
 from typing import TYPE_CHECKING
 from datetime import datetime
 from sqlalchemy import ForeignKey, text
@@ -11,6 +13,16 @@ if TYPE_CHECKING:
 
 
 class Loans(Base):
+    """Bitta kitobning bitta a'zoga berilgani haqidagi yozuv.
+
+    `return_at is None` bo'lsa — ijara hali aktiv, kitob qaytarilmagan.
+    Yozuv o'chirilmaydi: qaytarilgandan keyin ham tarix sifatida qoladi,
+    shuning uchun ikkala FK ham `RESTRICT` bilan himoyalangan.
+
+    `TimestampMixin` ishlatilmaydi — bu yerda vaqtning ma'nosi boshqa
+    (`loan_at` / `return_at`), texnik `created_at` emas.
+    """
+
     __tablename__ = "loans"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

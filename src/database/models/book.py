@@ -1,3 +1,5 @@
+"""Kitob modeli."""
+
 from typing import TYPE_CHECKING
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -10,6 +12,13 @@ if TYPE_CHECKING:
 
 
 class Books(TimestampMixin, Base):
+    """Kutubxonadagi kitob nusxasi.
+
+    `is_available` — kitob hozir javonda yoki yo'qligini bildiradi. Uni
+    `LoanService` boshqaradi: ijaraga berishda `False`, qaytarishda `True`
+    bo'ladi.
+    """
+
     __tablename__ = "books"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

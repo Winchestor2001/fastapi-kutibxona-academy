@@ -1,39 +1,71 @@
+"""FastAPI dependency'lari: servislarni yig'ish va joriy a'zoni aniqlash."""
+
+import jwt
 from fastapi import Depends, HTTPException, Security
-from fastapi.security import OAuth2PasswordBearer, APIKeyHeader
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
+from src.core.exceptions import NotFoundError
+from src.core.security import get_member_id_from_token
 from src.database.models import Members
 from src.database.session import get_session
-from src.core.security import decode_token
 from src.repositories.author import AuthorRepo
+from src.repositories.book import BookRepo
+from src.repositories.loan import LoanRepo
 from src.repositories.member import MemberRepo
 from src.services.author_service import AuthorService
+from src.services.book_service import BookService
+from src.services.loan_service import LoanService
 from src.services.member_service import MemberService
 
 
 def get_author_service() -> AuthorService:
-    author_repo = AuthorRepo()
-    return AuthorService(author_repo=author_repo)
+    """`AuthorService` ni kerakli repozitoriylar bilan yig'adi."""
+    return AuthorService(author_repo=AuthorRepo())
 
 
 def get_member_service() -> MemberService:
-    member_repo = MemberRepo()
-    return MemberService(member_repo=member_repo)
+    """`MemberService` ni kerakli repozitoriylar bilan yig'adi."""
+    return MemberService(member_repo=MemberRepo())
 
 
-access_token_header = APIKeyHeader(name="Authorization", scheme_name="access-token")
-# refresh_token_header = APIKeyHeader(name="Authorization", scheme_name="refresh-token")
-oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/api/v1/members/login"
-)
+def get_book_service() -> BookService:
+    """`BookService` ni kerakli repozitoriylar bilan yig'adi."""
+    return BookService(
+        book_repo=BookRepo(),
+        author_repo=AuthorRepo(),
+        loan_repo=LoanRepo(),
+    )
+
+
+def get_loan_service() -> LoanService:
+    """`LoanService` ni kerakli repozitoriylar bilan yig'adi."""
+    return LoanService(loan_repo=LoanRepo(), book_repo=BookRepo())
+
+
+# `HTTPBearer` "Authorization: Bearer <token>" sarlavhasini o'zi parslaydi va
+# faqat token qismini beradi. `auto_error=False` — token yo'qligida javobni
+# o'zimiz shakllantiramiz (bir xil 401 xabar, WWW-Authenticate bilan).
+access_token_scheme = HTTPBearer(scheme_name="access-token", auto_error=False)
 
 
 async def get_current_member(
-    token: str = Security(access_token_header),
+    credentials: HTTPAuthorizationCredentials | None = Security(access_token_scheme),
     session: AsyncSession = Depends(get_session),
     service: MemberService = Depends(get_member_service),
 ) -> Members:
+    """Access token bo'yicha joriy a'zoni qaytaradi.
+
+    Himoyalangan endpoint'larda `Depends(get_current_member)` sifatida
+    ishlatiladi. Token bilan bog'liq har qanday muammo bir xil 401 beradi —
+    aks holda javob matni bo'yicha tokenning qaysi qismi noto'g'riligini
+    aniqlab olish mumkin bo'lardi.
+
+    Raises:
+        HTTPException: 401 — token yo'q, yaroqsiz, muddati o'tgan, turi
+            noto'g'ri yoki a'zo o'chirilgan; 403 — a'zo bloklangan.
+    """
 
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -41,25 +73,25 @@ async def get_current_member(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+    if credentials is None:
+        raise credentials_exception
+
     try:
-        payload = decode_token(token)
-
-        member_id = payload.get("sub")
-
-        if member_id is None:
-            raise credentials_exception
-
-        member_id = int(member_id)
-
-    except Exception:
+        member_id = get_member_id_from_token(credentials.credentials)
+    except jwt.PyJWTError:
         raise credentials_exception
 
-    member = await service.get_by_id(
-        session=session,
-        member_id=member_id,
-    )
-
-    if member is None:
+    # Token yaroqli, lekin a'zo o'chirilgan bo'lishi mumkin — bu ham 401.
+    try:
+        member = await service.get_by_id(session=session, member_id=member_id)
+    except NotFoundError:
         raise credentials_exception
+
+    # Bloklangan a'zo: kim ekani aniq, lekin ruxsati yo'q — 403.
+    if not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Member is inactive",
+        )
 
     return member
