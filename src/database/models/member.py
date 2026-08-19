@@ -20,8 +20,6 @@ class Members(TimestampMixin, Base):
     filtrlanadi.
     """
 
-    __tablename__ = "members"
-
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     full_name: Mapped[str] = mapped_column(
         String(150), 

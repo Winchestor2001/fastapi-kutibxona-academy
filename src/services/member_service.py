@@ -3,6 +3,7 @@
 import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from loggers import get_logger
 from src.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -20,6 +21,8 @@ from src.core.security import (
 from src.database.models import Members
 from src.repositories.member import MemberRepo
 from src.schemas.member import CreateMemberSchema, LoginMemberSchema
+
+logger = get_logger(__name__)
 
 
 class MemberService:
@@ -84,6 +87,10 @@ class MemberService:
         member = await self.member_repo.get_by_email(
             session=session, member_email=data.email
         )
+        logger.debug("Member email: %s", member)
+        logger.info("Member email: %s", member)
+        logger.warning("Member email: %s", member)
+        logger.error("Member email: %s", member)
 
         if member is None or not verify_password(data.password, member.password):
             raise UnauthorizedError("Incorrect email or password")

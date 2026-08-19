@@ -1,23 +1,43 @@
-"""FastAPI dependency'lari: servislarni yig'ish va joriy a'zoni aniqlash."""
+"""FastAPI dependency'lari: servislarni yig'ish va joriy foydalanuvchini aniqlash.
+
+Loyihada ikkita mustaqil autentifikatsiya oqimi bor:
+
+* **a'zolar (`Members`)** — JWT Bearer token (`get_current_member`);
+* **adminlar (`Admins`)** — HTTP Basic Auth (`get_current_admin`).
+
+Ular bir-biriga aralashmaydi: admin tokeni yo'q, a'zo esa Basic Auth bilan
+admin endpoint'iga kira olmaydi."""
 
 import jwt
 from fastapi import Depends, HTTPException, Security
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBasic,
+    HTTPBasicCredentials,
+    HTTPBearer,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
-from src.core.exceptions import NotFoundError
+from src.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from src.core.security import get_member_id_from_token
-from src.database.models import Members
+from src.database.models import Admins, Members
 from src.database.session import get_session
+from src.repositories.admin import AdminRepo
 from src.repositories.author import AuthorRepo
 from src.repositories.book import BookRepo
 from src.repositories.loan import LoanRepo
 from src.repositories.member import MemberRepo
+from src.services.admin_service import AdminService
 from src.services.author_service import AuthorService
 from src.services.book_service import BookService
 from src.services.loan_service import LoanService
 from src.services.member_service import MemberService
+
+
+def get_admin_service() -> AdminService:
+    """`AdminService` ni kerakli repozitoriylar bilan yig'adi."""
+    return AdminService(admin_repo=AdminRepo())
 
 
 def get_author_service() -> AuthorService:
@@ -95,3 +115,59 @@ async def get_current_member(
         )
 
     return member
+
+
+# `HTTPBasic` "Authorization: Basic <base64(login:parol)>" sarlavhasini o'zi
+# ochib beradi. `auto_error=False` — sarlavha yo'qligida javobni o'zimiz
+# shakllantiramiz, shunda 401 har doim bir xil ko'rinishda bo'ladi.
+basic_auth_scheme = HTTPBasic(
+    scheme_name="admin-basic-auth",
+    realm="Admin area",
+    auto_error=False,
+)
+
+
+async def get_current_admin(
+    credentials: HTTPBasicCredentials | None = Security(basic_auth_scheme),
+    session: AsyncSession = Depends(get_session),
+    service: AdminService = Depends(get_admin_service),
+) -> Admins:
+    """Basic Auth sarlavhasi bo'yicha joriy adminni qaytaradi.
+
+    Har bir so'rovda login va parol qaytadan tekshiriladi — Basic Auth'da
+    sessiya ham, token ham yo'q. Bu qimmatroq (har safar Argon2 tekshiruvi),
+    lekin oddiy: server tomonda saqlanadigan holat umuman yo'q.
+
+    `WWW-Authenticate: Basic` sarlavhasi majburiy — brauzer aynan shu
+    sarlavhani ko'rgach login/parol oynasini chiqaradi.
+
+    Raises:
+        HTTPException: 401 — sarlavha yo'q yoki login/parol noto'g'ri;
+            403 — admin bloklangan.
+    """
+
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Incorrect username or password",
+        headers={"WWW-Authenticate": 'Basic realm="Admin area"'},
+    )
+
+    if credentials is None:
+        raise credentials_exception
+
+    try:
+        return await service.authenticate(
+            session=session,
+            username=credentials.username,
+            password=credentials.password,
+        )
+    except UnauthorizedError:
+        # Servisning `UnauthorizedError` i global handler orqali o'tsa,
+        # 401 ga `WWW-Authenticate: Bearer` qo'shilib ketardi. Shuning uchun
+        # bu yerda ushlab, Basic sxemasiga mos javobga almashtiramiz.
+        raise credentials_exception
+    except ForbiddenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=exc.detail,
+        )

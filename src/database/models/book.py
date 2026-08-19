@@ -19,8 +19,6 @@ class Books(TimestampMixin, Base):
     bo'ladi.
     """
 
-    __tablename__ = "books"
-
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(
         String(255), 

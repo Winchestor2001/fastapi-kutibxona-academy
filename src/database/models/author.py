@@ -18,8 +18,6 @@ class Authors(TimestampMixin, Base):
     mumkin — dublikatni faqat baza cheklovi to'xtata oladi.
     """
 
-    __tablename__ = "authors"
-
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     full_name: Mapped[str] = mapped_column(
         String(150), 

@@ -1,9 +1,9 @@
 """SQLAlchemy deklarativ asos va umumiy mixin'lar."""
-
+import re
 from datetime import datetime
 
 from sqlalchemy import text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, declared_attr
 
 
 class Base(DeclarativeBase):
@@ -13,7 +13,22 @@ class Base(DeclarativeBase):
     shuning uchun har bir yangi model shu klassdan meros olishi shart.
     """
 
-    pass
+    @declared_attr
+    def __tablename__(cls):
+        return re.sub(
+            r"(?<!^)(?=[A-Z])",
+            "_",
+            cls.__name__
+        ).lower()
+
+    def __repr__(self):
+        """
+        <ClassName(id=<int>)>
+        """
+        return (
+            f"<{self.__class__.__name__}"
+            f"(id={getattr(self, 'id', None)})>"
+        )
 
 
 class TimestampMixin:

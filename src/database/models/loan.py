@@ -23,8 +23,6 @@ class Loans(Base):
     (`loan_at` / `return_at`), texnik `created_at` emas.
     """
 
-    __tablename__ = "loans"
-
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     book_id: Mapped[int] = mapped_column(
         ForeignKey("books.id", ondelete="RESTRICT"),

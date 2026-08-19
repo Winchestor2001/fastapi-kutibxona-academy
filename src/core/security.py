@@ -11,6 +11,7 @@ kirib bo'lmaydi va aksincha.
 """
 
 from datetime import timedelta, datetime, UTC
+from functools import lru_cache
 
 from pwdlib import PasswordHash
 import jwt
@@ -34,6 +35,28 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed_password: str) -> bool:
     """Ochiq parol saqlangan hash'ga mos kelishini tekshiradi."""
     return password_hash.verify(password, hashed_password)
+
+
+# Foydalanuvchi topilmaganda ham tekshirishga xuddi shuncha vaqt ketishi uchun
+# ishlatiladigan "soxta" hash. Bir marta hisoblanadi va keshlanadi.
+_DUMMY_PASSWORD = "timing-attack-mitigation-placeholder"
+
+
+@lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    """Soxta parol hash'ini bir marta hisoblab, keshlab qo'yadi."""
+    return hash_password(_DUMMY_PASSWORD)
+
+
+def waste_password_time() -> None:
+    """Bir marta bekorga parol tekshiradi — vaqt bo'yicha hujumga qarshi.
+
+    Login topilmasa, kod darrov `401` qaytarsa, javob mavjud login uchun
+    javobdan sezilarli tez keladi (Argon2 tekshiruvi ~50 ms). Hujumchi shu
+    farqni o'lchab qaysi loginlar mavjudligini aniqlay oladi. Shuning uchun
+    foydalanuvchi topilmaganda ham xuddi shuncha ish bajariladi.
+    """
+    verify_password(_DUMMY_PASSWORD, _dummy_hash())
 
 
 def _create_token(member_id: int, token_type: str, expires_minutes: int) -> str:
