@@ -10,3 +10,6 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .DS_Store
+
+# Yuklangan fayllar — kod bilan birga saqlanmaydi
+media/
