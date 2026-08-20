@@ -10,13 +10,26 @@ from src.schemas.book import CreateBookschema
 class BookRepo:
     """`books` jadvali uchun CRUD amallari."""
 
-    async def create(self, session: AsyncSession, data: CreateBookschema) -> Books:
-        """Sxemadan ORM obyektini yasaydi va ID olish uchun `flush` qiladi."""
+    async def create(
+        self,
+        session: AsyncSession,
+        data: CreateBookschema,
+        image_path: str | None = None,
+        file_path: str | None = None,
+    ) -> Books:
+        """Sxemadan ORM obyektini yasaydi va ID olish uchun `flush` qiladi.
+
+        Fayl yo'llari sxemada emas, alohida parametrda keladi: ularni mijoz
+        yozmaydi, ular fayl diskka saqlangandan keyin `storage` moduli
+        qaytargan qiymatlar.
+        """
         book = Books(
             title=data.title,
             publish_year=data.publish_year,
             is_available=data.is_available,
             author_id=data.author_id,
+            image_path=image_path,
+            file_path=file_path,
         )
         session.add(book)
         await session.flush()

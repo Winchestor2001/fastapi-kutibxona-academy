@@ -19,6 +19,7 @@ from fastapi.security import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
+from loggers import get_logger
 from src.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from src.core.security import get_member_id_from_token
 from src.database.models import Admins, Members
@@ -34,6 +35,8 @@ from src.services.book_service import BookService
 from src.services.loan_service import LoanService
 from src.services.member_service import MemberService
 
+logger = get_logger(__name__)
+
 
 def get_admin_service() -> AdminService:
     """`AdminService` ni kerakli repozitoriylar bilan yig'adi."""
@@ -42,7 +45,7 @@ def get_admin_service() -> AdminService:
 
 def get_author_service() -> AuthorService:
     """`AuthorService` ni kerakli repozitoriylar bilan yig'adi."""
-    return AuthorService(author_repo=AuthorRepo())
+    return AuthorService(author_repo=AuthorRepo(), book_repo=BookRepo())
 
 
 def get_member_service() -> MemberService:
@@ -94,21 +97,29 @@ async def get_current_member(
     )
 
     if credentials is None:
+        # Token umuman yuborilmagani — odatiy holat (mijoz hali kirmagan),
+        # shuning uchun `warning` emas, `debug`.
+        logger.debug("Himoyalangan endpoint'ga tokensiz murojaat")
         raise credentials_exception
 
     try:
         member_id = get_member_id_from_token(credentials.credentials)
-    except jwt.PyJWTError:
+    except jwt.PyJWTError as exc:
+        # Tokenning o'zi logga yozilmaydi — u qo'lga tushsa, parol bilan
+        # teng kuchga ega bo'ladi. Faqat rad etilish sababi yoziladi.
+        logger.warning("Access token qabul qilinmadi: %s", exc)
         raise credentials_exception
 
     # Token yaroqli, lekin a'zo o'chirilgan bo'lishi mumkin — bu ham 401.
     try:
         member = await service.get_by_id(session=session, member_id=member_id)
     except NotFoundError:
+        logger.warning("Token yaroqli, lekin a'zo topilmadi: id=%s", member_id)
         raise credentials_exception
 
     # Bloklangan a'zo: kim ekani aniq, lekin ruxsati yo'q — 403.
     if not member.is_active:
+        logger.warning("Bloklangan a'zo so'rov yubordi: id=%s", member.id)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Member is inactive",
@@ -153,6 +164,7 @@ async def get_current_admin(
     )
 
     if credentials is None:
+        logger.debug("Admin endpoint'iga Basic Auth sarlavhasisiz murojaat")
         raise credentials_exception
 
     try:
@@ -162,6 +174,9 @@ async def get_current_admin(
             password=credentials.password,
         )
     except UnauthorizedError:
+        # Urinish `AdminService.authenticate()` da allaqachon loglangan —
+        # bu yerda takrorlanmaydi.
+        #
         # Servisning `UnauthorizedError` i global handler orqali o'tsa,
         # 401 ga `WWW-Authenticate: Bearer` qo'shilib ketardi. Shuning uchun
         # bu yerda ushlab, Basic sxemasiga mos javobga almashtiramiz.

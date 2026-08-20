@@ -1,4 +1,9 @@
-"""A'zolar va autentifikatsiya bilan bog'liq biznes mantiq."""
+"""A'zolar va autentifikatsiya bilan bog'liq biznes mantiq.
+
+Loglashda a'zo `id` bo'yicha belgilanadi, email esa faqat a'zo hali
+noma'lum bo'lgan holatlarda (masalan, mavjud bo'lmagan emailga kirish
+urinishida) va faqat `mask_email()` orqali yashirib yoziladi.
+"""
 
 import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +23,7 @@ from src.core.security import (
     hash_password,
     verify_password,
 )
+from src.core.utils import mask_email
 from src.database.models import Members
 from src.repositories.member import MemberRepo
 from src.schemas.member import CreateMemberSchema, LoginMemberSchema
@@ -55,6 +61,10 @@ class MemberService:
         )
 
         if existing_member:
+            logger.warning(
+                "Ro'yxatdan o'tish rad etildi — email band: %s",
+                mask_email(data.email),
+            )
             raise ConflictError("Member already exists")
 
         try:
@@ -69,7 +79,12 @@ class MemberService:
             await session.refresh(member)
         except Exception:
             await session.rollback()
+            logger.error(
+                "A'zo yaratishda xato: %s", mask_email(data.email), exc_info=True
+            )
             raise
+
+        logger.info("Yangi a'zo ro'yxatdan o'tdi: id=%s", member.id)
 
         return self._issue_tokens(member.id)
 
@@ -87,16 +102,23 @@ class MemberService:
         member = await self.member_repo.get_by_email(
             session=session, member_email=data.email
         )
-        logger.debug("Member email: %s", member)
-        logger.info("Member email: %s", member)
-        logger.warning("Member email: %s", member)
-        logger.error("Member email: %s", member)
-
         if member is None or not verify_password(data.password, member.password):
+            # A'zo topilmagani va parol noto'g'riligi javobda farqlanmaydi,
+            # lekin logda farqlanadi: birinchisi mavjud bo'lmagan emaillar
+            # bo'yicha "terib ko'rish", ikkinchisi esa aniq hisobga qaratilgan
+            # parol tanlash hujumi belgisi bo'lishi mumkin.
+            logger.warning(
+                "Kirish urinishi muvaffaqiyatsiz (%s): %s",
+                "email topilmadi" if member is None else "parol noto'g'ri",
+                mask_email(data.email),
+            )
             raise UnauthorizedError("Incorrect email or password")
 
         if not member.is_active:
+            logger.warning("Bloklangan a'zo kirishga urindi: id=%s", member.id)
             raise ForbiddenError("Member is inactive")
+
+        logger.info("A'zo tizimga kirdi: id=%s", member.id)
 
         return self._issue_tokens(member.id)
 
@@ -115,16 +137,29 @@ class MemberService:
             member_id = get_member_id_from_token(
                 refresh_token, expected_type=REFRESH_TOKEN_TYPE
             )
-        except jwt.PyJWTError:
+        except jwt.PyJWTError as exc:
+            # Tokenning o'zi hech qachon logga yozilmaydi — u parolga teng
+            # kuchga ega. Faqat rad etilish sababi yoziladi.
+            logger.warning("Refresh token qabul qilinmadi: %s", exc)
             raise UnauthorizedError("Refresh token invalid or expired")
 
         member = await self.member_repo.get_by_id(session, member_id=member_id)
 
         if member is None:
+            # Token yaroqli, lekin egasi o'chirilgan — bu odatiy holat emas,
+            # shuning uchun alohida belgilanadi.
+            logger.warning(
+                "Refresh token o'chirilgan a'zoga tegishli: id=%s", member_id
+            )
             raise UnauthorizedError("Refresh token invalid or expired")
 
         if not member.is_active:
+            logger.warning(
+                "Bloklangan a'zo tokenni yangilashga urindi: id=%s", member.id
+            )
             raise ForbiddenError("Member is inactive")
+
+        logger.info("A'zo tokenlari yangilandi: id=%s", member.id)
 
         return self._issue_tokens(member.id)
 

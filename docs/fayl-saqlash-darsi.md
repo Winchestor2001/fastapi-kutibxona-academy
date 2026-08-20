@@ -106,8 +106,9 @@ fayl qayta yoziladi, servis va router qatlamlari o'zgarishsiz qoladi.
 
 ## 2. `multipart/form-data` — fayl qanday yuboriladi
 
-Loyihadagi qolgan barcha endpoint'lar JSON qabul qiladi. Fayl uchun esa
-boshqa format kerak. Nega?
+Loyihadagi endpoint'larning aksariyati JSON qabul qiladi. Fayl bilan
+ishlaydiganlari esa — muqova yuklash, elektron nusxa yuklash va kitob
+qoʻshish — boshqa formatga oʻtadi. Nega?
 
 JSON — matn formati. Rasmning baytlari ichida esa istalgan qiymat, jumladan
 `"` va matnga sigʻmaydigan baytlar bor. Ularni JSON'ga joylash uchun
@@ -729,7 +730,9 @@ fayllari esa diskda qoladi — agar oldindan oʻylanmasa:
 # Fayl yo'llari o'chirishdan **oldin** yig'iladi: kaskad ishlagach,
 # bu kitoblar bazada qolmaydi va yo'llarni bilib bo'lmaydi.
 books = await self.book_repo.get_all(session=session, author_id=author_id)
-media_paths = [path for book in books for path in (book.image_path, book.file_path)]
+media_paths = [
+    path for book in books for path in (book.image_path, book.file_path)
+]
 
 await self.author_repo.delete(session=session, author=author)
 await session.commit()
@@ -776,27 +779,113 @@ Batafsil: [kesh-darsi.md](kesh-darsi.md), 9-boʻlim.
 
 ## 9. Endpoint'lar
 
-Toʻrtta endpoint qoʻshildi:
+Fayllar bilan ishlaydigan endpoint'lar:
 
 | Metod va yoʻl | Vazifasi |
 |---|---|
+| `POST /books` | Kitob qoʻshish; rasm va fayl — ixtiyoriy |
 | `POST /books/{book_id}/image` | Muqova rasmini yuklash (eskisi almashadi) |
 | `DELETE /books/{book_id}/image` | Muqova rasmini oʻchirish |
 | `POST /books/{book_id}/file` | Elektron nusxani yuklash |
 | `DELETE /books/{book_id}/file` | Elektron nusxani oʻchirish |
 
-### 9.1. Nega alohida endpoint
+### 9.1. Nega ikkala yoʻl ham bor
 
-Rasmni kitob yaratish soʻroviga qoʻshib yuborish ham mumkin edi. Alohida
-qilishning sabablari:
+Rasmni kitob yaratish soʻrovining oʻzida yuborish ham, keyinroq alohida
+soʻrov bilan biriktirish ham mumkin. Ikkalasi ham qoldirilgan, chunki ular
+turli holatlarga mos keladi.
 
-* `POST /books` JSON qabul qiladi va shunday qolgani maʼqul — aralash format
-  hujjatlashtirishni ham, mijoz kodini ham murakkablashtiradi;
-* rasm kitobdan keyin, alohida qadamda yuklanadi — interfeys uchun tabiiy;
-* rasmni almashtirish uchun butun kitobni qayta yuborish shart emas;
-* fayl yuklash sekin amal. Uni alohida ajratsak, oddiy `PATCH` tez ishlaydi.
+Yaratishda birga yuborish qulay boʻlgan holat: foydalanuvchi bitta forma
+toʻldiradi — sarlavha, muallif, muqova — va bitta tugma bosadi. Buni ikkita
+soʻrovga boʻlish mijoz kodini murakkablashtiradi: birinchisi oʻtib,
+ikkinchisi xato bersa, kitob rasmsiz qolib ketadi va mijoz buni oʻzi
+tuzatishi kerak boʻladi.
 
-### 9.2. Kod
+Alohida endpoint kerak boʻlgan holat:
+
+* rasmni **almashtirish** — butun kitobni qayta yuborish shart emas;
+* rasmni **oʻchirish** — `POST /books` bunga yaramaydi;
+* katta fayl yuklashda progress koʻrsatish — soʻrov faqat fayldan iborat
+  boʻlgani uchun uni kuzatish oson;
+* `PATCH /books/{id}` yengil qoladi: sarlavhani tuzatish uchun faylga
+  aloqador kod umuman ishga tushmaydi.
+
+Shuning uchun servis qatlamida ikkalasi ham bitta funksiyaga tayanadi —
+`_save_optional` va `_attach_media` bir xil `save_upload` ni chaqiradi.
+Tekshiruvlar bitta joyda, endpoint'lar esa faqat "qachon" degan savolga
+javob beradi.
+
+### 9.2. Yaratishda birga yuborish
+
+Fayl qoʻshilishi bilan `POST /books` JSON emas, `multipart/form-data` qabul
+qiladigan boʻldi:
+
+```python
+# src/api/v1/routers/book.py
+
+@router.post(
+    "",
+    response_model=BookDetailSchema,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_book(
+    title: Annotated[str, Form(min_length=2, max_length=255)],
+    author_id: Annotated[int, Form(gt=0)],
+    publish_year: Annotated[int | None, Form(ge=1000, le=2100)] = None,
+    is_available: Annotated[bool, Form()] = True,
+    image: UploadFile | None = File(default=None),
+    file: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    service: BookService = Depends(get_book_service),
+    current_member: Members = Depends(get_current_member),
+):
+    data = CreateBookschema(
+        title=title,
+        publish_year=publish_year,
+        is_available=is_available,
+        author_id=author_id,
+    )
+
+    return await service.create(
+        session=session,
+        data=data,
+        image=image,
+        file=file,
+    )
+```
+
+Uchta narsaga eʼtibor bering.
+
+**Maydonlar qoʻlda sanab oʻtilgan.** FastAPI'da `data: Annotated[CreateBookschema,
+Form()]` degan qisqa yozuv bor — u sxemaning maydonlarini forma maydonlariga
+yoyib beradi. Lekin soʻrov tanasida boshqa parametr ham boʻlsa (bizda `image`
+va `file`), FastAPI sxemani yoymaydi: u `data` degan **bitta** forma maydonini
+kutadi va uning ichida JSON boʻlishini soʻraydi. Natijada oddiy koʻrinadigan
+soʻrov ishlamaydi:
+
+```
+{"detail":[{"type":"missing","loc":["body","data"],"msg":"Field required"}]}
+```
+
+Shuning uchun maydonlar alohida yozilgan. Cheklovlar (`min_length`, `ge`,
+`gt`) sxemadagi bilan bir xil qilib takrorlangan — shunda xato javobi 422
+boʻlib, qaysi maydon notoʻgʻriligini aniq koʻrsatadi.
+
+**Sxema baribir yasaladi.** Router forma maydonlaridan `CreateBookschema`
+obyektini yigʻadi va servisga oʻshani beradi. Servis soʻrov formati haqida
+hech narsa bilmaydi: unga JSON keldimi, forma keldimi — farqi yoʻq. Ertaga
+endpoint yana JSON'ga qaytsa, servis kodiga tegilmaydi.
+
+**Fayllar `File(default=None)`.** Yaʼni ixtiyoriy: `image` yubormasangiz,
+kitob shunchaki rasmsiz yaratiladi. `File(...)` deb yozilsa, u majburiy
+boʻlib qolardi.
+
+Servis tomonida bu 8.1-boʻlimdagi tartib bilan bajariladi: avval muallif
+tekshiriladi, keyin fayllar diskka yoziladi, undan keyingina bazaga yozuv
+tushadi. Fayl rad etilsa — kitob umuman yaratilmaydi va diskda hech narsa
+qolmaydi.
+
+### 9.3. Alohida endpoint kodi
 
 ```python
 # src/api/v1/routers/book.py
@@ -828,7 +917,7 @@ async def upload_book_image(
 autentifikatsiyani majburlaydi. Bu FastAPI'dagi odatiy naqsh va loyihaning
 qolgan yozuv amallarida ham shunday.
 
-### 9.3. Xatolar qanday qaytadi
+### 9.4. Xatolar qanday qaytadi
 
 `UploadError` — `AppError` dan meros olgan:
 
@@ -1008,7 +1097,34 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:8888/members/login \
   | python -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
 ```
 
-### 12.2. Rasm yuklash
+### 12.2. Kitobni rasm bilan birga qoʻshish
+
+```bash
+curl -X POST http://127.0.0.1:8888/books \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "title=Oʻtkan kunlar" \
+  -F "author_id=1" \
+  -F "publish_year=1926" \
+  -F "image=@muqova.png" \
+  -F "file=@kitob.pdf"
+```
+
+Bu yerda `-F` ham matn maydonlari, ham fayllar uchun ishlatilgan — hammasi
+bitta `multipart` soʻrovda ketadi. `-d` bilan aralashtirib boʻlmaydi: `curl`
+bitta soʻrovda faqat bitta tana formatini yuboradi.
+
+Fayllarsiz ham ishlaydi:
+
+```bash
+curl -X POST http://127.0.0.1:8888/books \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "title=Faylsiz kitob" -F "author_id=1"
+```
+
+Sinab koʻring: `image` oʻrniga `.exe` fayl bering. Javob — `400`, kitob esa
+bazada paydo boʻlmaydi.
+
+### 12.3. Rasm yuklash
 
 ```bash
 curl -X POST http://127.0.0.1:8888/books/1/image \
@@ -1028,7 +1144,7 @@ Javob:
  "image_url":"/media/books/covers/bd0738b4....png","file_url":null, ...}
 ```
 
-### 12.3. Faylni tekshirish
+### 12.4. Faylni tekshirish
 
 ```bash
 curl -s -o /dev/null -w "%{http_code} %{content_type} %{size_download}\n" \
@@ -1050,7 +1166,7 @@ media/books/covers/bd0738b4ef0441668c2807e89bfea1f6.png
 media/books/files/f612c3fb037f4264842cecafa066261a.pdf
 ```
 
-### 12.4. Himoyani sinash
+### 12.5. Himoyani sinash
 
 Taqiqlangan format:
 
@@ -1093,12 +1209,12 @@ curl -o /dev/null -w "%{http_code}\n" -X POST \
 401
 ```
 
-### 12.5. Almashtirish
+### 12.6. Almashtirish
 
 Yana bir rasm yuklang va `find media -type f` ni qayta bajaring: fayl soni
 oshmasligi kerak — eski rasm oʻchgan, oʻrnida yangisi turibdi.
 
-### 12.6. Swagger UI
+### 12.7. Swagger UI
 
 `http://127.0.0.1:8888/docs` ni oching. `POST /books/{book_id}/image` da
 FastAPI avtomatik **Choose File** tugmasini chizadi — chunki
@@ -1143,6 +1259,10 @@ koʻrinadi, goh yoʻq. Bunday holatda S3 yoki umumiy disk (NFS) kerak.
 
 **11. Zaxira nusxada faqat baza olingan.** Fayllar boshqa joyda va ular
 ham zaxiralanishi kerak. Aks holda tiklashdan keyin barcha rasmlar yoʻqoladi.
+
+**12. Sxema `Form()` bilan yoyiladi deb oʻylangan.** `Annotated[Schema,
+Form()]` soʻrov tanasida fayl ham boʻlsa ishlamaydi — FastAPI sxema nomidagi
+bitta forma maydonini talab qiladi. Maydonlarni qoʻlda sanang — 9.2-boʻlim.
 
 ---
 

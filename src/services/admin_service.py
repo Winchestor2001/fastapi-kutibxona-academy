@@ -4,12 +4,20 @@ A'zolardan farqli o'laroq adminlar **JWT ishlatmaydi**: har bir so'rovda
 login va parol HTTP Basic sxemasi orqali yuboriladi va shu yerda
 tekshiriladi. Shuning uchun bu servisda `login()`/`refresh()` emas,
 `authenticate()` metodi bor.
+
+Adminlar ustidagi amallar — tizimga kirish huquqini boshqaradigan amallar,
+shuning uchun ularning hammasi logga yoziladi: kim yaratilgani, kim
+o'chirilgani va kim kirishga urinib muvaffaqiyatsiz bo'lgani keyinchalik
+tekshirish uchun kerak bo'ladi. `username` a'zolarning emailidan farqli
+o'laroq to'liq yoziladi — u tizim ichidagi xizmat logini, tashqi shaxsiy
+ma'lumot emas.
 """
 
 import secrets
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from loggers import get_logger
 from src.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -20,6 +28,8 @@ from src.core.security import hash_password, verify_password, waste_password_tim
 from src.database.models import Admins
 from src.repositories.admin import AdminRepo
 from src.schemas.admin import CreateAdminSchema, UpdateAdminSchema
+
+logger = get_logger(__name__)
 
 
 class AdminService:
@@ -46,6 +56,9 @@ class AdminService:
         )
 
         if existing:
+            logger.warning(
+                "Admin yaratish rad etildi — login band: %s", data.username
+            )
             raise ConflictError("Admin already exists")
 
         try:
@@ -59,7 +72,12 @@ class AdminService:
             await session.refresh(admin)
         except Exception:
             await session.rollback()
+            logger.error("Admin yaratishda xato: %s", data.username, exc_info=True)
             raise
+
+        logger.info(
+            "Yangi admin yaratildi: id=%s username=%s", admin.id, admin.username
+        )
 
         return admin
 
@@ -90,6 +108,10 @@ class AdminService:
         )
 
         if admin is None:
+            logger.warning(
+                "Admin autentifikatsiyasi muvaffaqiyatsiz (login topilmadi): %s",
+                username,
+            )
             waste_password_time()
             raise UnauthorizedError("Incorrect username or password")
 
@@ -103,10 +125,19 @@ class AdminService:
         password_ok = verify_password(password, admin.password)
 
         if not (username_ok and password_ok):
+            logger.warning(
+                "Admin autentifikatsiyasi muvaffaqiyatsiz (parol noto'g'ri): %s",
+                username,
+            )
             raise UnauthorizedError("Incorrect username or password")
 
         if not admin.is_active:
+            logger.warning("Bloklangan admin kirishga urindi: id=%s", admin.id)
             raise ForbiddenError("Admin is inactive")
+
+        # Basic Auth'da har bir so'rov qaytadan tekshiriladi, shuning uchun bu
+        # `info` bo'lsa log muvaffaqiyatli so'rovlar bilan to'lib ketardi.
+        logger.debug("Admin autentifikatsiyadan o'tdi: id=%s", admin.id)
 
         return admin
 
@@ -144,6 +175,8 @@ class AdminService:
 
         if "password" in payload:
             payload["password"] = hash_password(payload["password"])
+            # Parolning o'zi emas, faqat almashtirilgani qayd etiladi.
+            logger.info("Admin paroli o'zgartirildi: id=%s", admin.id)
 
         try:
             for field, value in payload.items():
@@ -154,7 +187,15 @@ class AdminService:
             await session.refresh(admin)
         except Exception:
             await session.rollback()
+            logger.error("Adminni yangilashda xato: id=%s", admin_id, exc_info=True)
             raise
+
+        # Parol qiymati logga tushmasligi uchun faqat maydon nomlari yoziladi.
+        logger.info(
+            "Admin yangilandi: id=%s maydonlar=%s",
+            admin.id,
+            sorted(payload),
+        )
 
         return admin
 
@@ -175,16 +216,33 @@ class AdminService:
             ConflictError: O'zini yoki oxirgi adminni o'chirishga urinish.
         """
         if admin_id == current_admin_id:
+            logger.warning("Admin o'zini o'chirishga urindi: id=%s", admin_id)
             raise ConflictError("Admin cannot delete itself")
 
         admin = await self.get_by_id(session=session, admin_id=admin_id)
 
         if await self.admin_repo.count(session=session) <= 1:
+            logger.warning(
+                "Oxirgi adminni o'chirishga urinish to'sildi: id=%s", admin_id
+            )
             raise ConflictError("Cannot delete the last admin")
+
+        # Login o'chirishdan oldin olinadi: `delete` dan keyin obyekt
+        # sessiyadan chiqarilgan bo'ladi va uning maydonlariga tayanish
+        # noto'g'ri.
+        username = admin.username
 
         try:
             await self.admin_repo.delete(session=session, admin=admin)
             await session.commit()
         except Exception:
             await session.rollback()
+            logger.error("Adminni o'chirishda xato: id=%s", admin_id, exc_info=True)
             raise
+
+        logger.info(
+            "Admin o'chirildi: id=%s username=%s (o'chirgan admin id=%s)",
+            admin_id,
+            username,
+            current_admin_id,
+        )
