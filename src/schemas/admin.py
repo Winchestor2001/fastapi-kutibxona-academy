@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.schemas.base_schemas import DateTimeSchema
+from src.schemas.role import RoleSummarySchema
 
 
 class CreateAdminSchema(BaseModel):
@@ -26,11 +27,17 @@ class UpdateAdminSchema(BaseModel):
 
 
 class AdminDetailSchema(DateTimeSchema):
-    """Admin haqidagi javob — parol hash'isiz."""
+    """Admin haqidagi javob — parol hash'isiz.
+
+    `roles` adminning nima qila olishini ko'rsatadi. U modelda
+    `lazy="selectin"` bilan e'lon qilingani uchun bu yerda qo'shimcha
+    so'rov kelib chiqmaydi: rollar admin o'qilgan paytda birga yuklangan.
+    """
 
     id: int
     username: str
     full_name: str
     is_active: bool
+    roles: list[RoleSummarySchema] = []
 
     model_config = ConfigDict(from_attributes=True)

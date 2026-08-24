@@ -1,6 +1,13 @@
 """Kitoblar endpoint'lari.
 
-O'qish amallari ochiq, yozuv amallari esa token talab qiladi.
+O'qish amallari ochiq, yozuv amallari esa ruxsatga ega admin talab qiladi:
+`book:write` qo'shish, tahrirlash, rasm va fayl biriktirish uchun,
+`book:delete` — o'chirish uchun.
+
+Diqqat, mijoz uchun buzuvchi o'zgarish: ilgari bu endpoint'lar oddiy a'zo
+tokeni (`Authorization: Bearer ...`) bilan ishlardi, ya'ni istalgan
+ro'yxatdan o'tgan o'quvchi katalogni tahrirlay olardi. Endi ular admin
+Basic Auth (`Authorization: Basic ...`) talab qiladi.
 
 Kitoblar ro'yxati — loyihadagi eng ko'p so'raladigan va eng kam
 o'zgaradigan ma'lumot, shuning uchun ikkala `GET` ham Redis'da keshlanadi.
@@ -19,9 +26,10 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.v1.dependencies import get_book_service, get_current_member
+from src.api.v1.dependencies import get_book_service, require_permission
 from src.core.cache import BOOKS_PREFIX, build_key, get_or_set
-from src.database.models import Members
+from src.core.permissions import Permission
+from src.database.models import Admins
 from src.database.session import get_session
 from src.schemas.book import BookDetailSchema, CreateBookschema, UpdateBookschema
 from src.services.book_service import BookService
@@ -60,8 +68,8 @@ async def create_book(
     file: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    # Funksiya tanasida ishlatilmaydi — faqat autentifikatsiyani majburlaydi.
-    current_member: Members = Depends(get_current_member),
+    # Funksiya tanasida ishlatilmaydi — faqat ruxsatni majburlaydi.
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Yangi kitob qo'shadi, xohlasa muqova rasmi va fayli bilan birga.
 
@@ -150,7 +158,7 @@ async def update_book(
     data: UpdateBookschema,
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Kitobni qisman yangilaydi.
 
@@ -169,9 +177,13 @@ async def delete_book(
     book_id: int,
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_DELETE)),
 ):
-    """Kitobni o'chiradi. Ijara tarixi bo'lsa — 409."""
+    """Kitobni o'chiradi. Ijara tarixi bo'lsa — 409.
+
+    `book:delete` ruxsati talab qilinadi — qolgan yozuv amallaridan
+    farqli o'laroq.
+    """
     await service.delete(session=session, book_id=book_id)
 
 
@@ -183,7 +195,7 @@ async def upload_book_image(
     image: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Kitobga muqova rasmini yuklaydi.
 
@@ -205,7 +217,7 @@ async def delete_book_image(
     book_id: int,
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Kitobning muqova rasmini o'chiradi.
 
@@ -221,7 +233,7 @@ async def upload_book_file(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Kitobning elektron nusxasini yuklaydi.
 
@@ -240,7 +252,7 @@ async def delete_book_file(
     book_id: int,
     session: AsyncSession = Depends(get_session),
     service: BookService = Depends(get_book_service),
-    current_member: Members = Depends(get_current_member),
+    current_admin: Admins = Depends(require_permission(Permission.BOOK_WRITE)),
 ):
     """Kitobning elektron nusxasini o'chiradi."""
     return await service.remove_file(session=session, book_id=book_id)

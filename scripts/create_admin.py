@@ -10,6 +10,13 @@ Nega API orqali emas?
     Shuning uchun birinchi admin serverga kirish huquqi bor odam tomonidan
     qo'lda yaratiladi. Bu — Django'dagi `createsuperuser` bilan bir xil g'oya.
 
+Skript adminga darrov `SUPERADMIN` rolini ham biriktiradi. Bu — "tovuq va
+tuxum" muammosining ikkinchi ko'rinishi: RBAC joriy qilingandan keyin
+rolsiz admin `require_permission()` tekshiruvlarining birortasidan o'ta
+olmaydi, ya'ni tizimga kira oladi-yu, hech narsa qila olmaydi. Rolni esa
+faqat mavjud SUPERADMIN bera oladi — demak birinchisi shu yerda
+berilmasa, uni hech kim bera olmaydi.
+
 Ishga tushirish (loyiha ildizidan):
 
     python -m scripts.create_admin
@@ -25,8 +32,10 @@ import getpass
 import sys
 
 from src.core.exceptions import ConflictError
+from src.core.permissions import SUPERADMIN_ROLE
 from src.database.session import session_factory
 from src.repositories.admin import AdminRepo
+from src.repositories.role import RoleRepo
 from src.schemas.admin import CreateAdminSchema
 from src.services.admin_service import AdminService
 
@@ -69,14 +78,34 @@ async def main() -> None:
     )
 
     service = AdminService(admin_repo=AdminRepo())
+    role_repo = RoleRepo()
 
     async with session_factory() as session:
+        # Rol adminni yaratishdan OLDIN tekshiriladi: migratsiyalar
+        # bajarilmagan bo'lsa, hech narsa yozilmasin. Aks holda bazada
+        # rolsiz, ya'ni foydasiz admin qolib ketardi.
+        role = await role_repo.get_by_name(session=session, name=SUPERADMIN_ROLE)
+
+        if role is None:
+            sys.exit(
+                f"Xato: '{SUPERADMIN_ROLE}' roli topilmadi. "
+                "Avval `alembic upgrade head` ni bajaring."
+            )
+
         try:
             admin = await service.create(session=session, data=data)
         except ConflictError as exc:
             sys.exit(f"Xato: {exc.detail}")
 
-    print(f"Admin yaratildi: id={admin.id}, username={admin.username}")
+        await role_repo.assign_role_to_admin(
+            session=session, admin_id=admin.id, role_id=role.id
+        )
+        await session.commit()
+
+    print(
+        f"Admin yaratildi: id={admin.id}, username={admin.username}, "
+        f"rol={SUPERADMIN_ROLE}"
+    )
 
 
 if __name__ == "__main__":

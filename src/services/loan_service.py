@@ -169,6 +169,28 @@ class LoanService:
             active_only=active_only,
         )
 
+    async def get_all(
+        self,
+        session: AsyncSession,
+        member_id: int | None = None,
+        active_only: bool = False,
+    ) -> list[Loans]:
+        """Barcha ijaralar — admin paneli uchun.
+
+        Bu yerda hech qanday egalik tekshiruvi yo'q: chaqiruvchi allaqachon
+        `loan:read:all` ruxsatidan o'tgan. Boshqa metodlarda esa `member_id`
+        tokendan keladi va begona yozuvni ko'rishning iloji yo'q.
+
+        Args:
+            member_id: Berilsa — faqat shu a'zonikilar.
+            active_only: `True` bo'lsa, faqat qaytarilmagan kitoblar.
+        """
+        return await self.loan_repo.get_all(
+            session=session,
+            member_id=member_id,
+            active_only=active_only,
+        )
+
     async def get_by_id(
         self, session: AsyncSession, member_id: int, loan_id: int
     ) -> Loans:

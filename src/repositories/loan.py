@@ -63,6 +63,36 @@ class LoanRepo:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_all(
+        self,
+        session: AsyncSession,
+        member_id: int | None = None,
+        active_only: bool = False,
+    ) -> list[Loans]:
+        """Barcha a'zolarning ijaralarini qaytaradi — admin paneli uchun.
+
+        `get_by_member_id()` dan farqi: a'zo bo'yicha filtr majburiy emas.
+        Shuning uchun bu metod alohida turadi — a'zo endpoint'i tasodifan
+        `member_id=None` bilan chaqirilsa, o'zganing ijaralarini ko'rsatib
+        qo'yishi mumkin bo'lardi.
+
+        Args:
+            member_id: Berilsa — faqat shu a'zonikilar.
+            active_only: `True` bo'lsa, faqat qaytarilmagan kitoblar.
+        """
+        stmt = select(Loans)
+
+        if member_id is not None:
+            stmt = stmt.where(Loans.member_id == member_id)
+
+        if active_only:
+            stmt = stmt.where(Loans.return_at.is_(None))
+
+        stmt = stmt.order_by(Loans.id.desc())
+
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
     async def exists_by_book_id(self, session: AsyncSession, book_id: int) -> bool:
         """Kitobda ijara tarixi bor-yo'qligini tekshiradi.
 
